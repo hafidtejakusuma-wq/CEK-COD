@@ -78,7 +78,6 @@
       background: #000;
       margin-bottom: 8px;
     }
-    /* Result Card */
     .result-box {
       text-align: center;
       padding: 14px;
@@ -114,7 +113,6 @@
       border-top: 1px solid rgba(255,255,255,0.1);
     }
     .detail-grid span { color: var(--muted); display: block; font-size: 10px; }
-    /* Stats */
     .stats {
       display: grid;
       grid-template-columns: repeat(3, 1fr);
@@ -125,7 +123,12 @@
     .stat-item { background: #141414; padding: 8px; border-radius: 8px; border: 1px solid var(--border); }
     .stat-item b { font-size: 16px; display: block; color: var(--orange); }
     .stat-item small { font-size: 10px; color: var(--muted); }
-    /* History */
+    .queue-bar {
+      font-size: 11px;
+      text-align: center;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
     .history-list { max-height: 220px; overflow-y: auto; font-size: 12px; }
     .history-item {
       display: flex;
@@ -177,9 +180,10 @@
       <div class="stat-item"><b id="statCod">0</b><small>COD</small></div>
       <div class="stat-item"><b id="statNonCod">0</b><small>NON-COD</small></div>
     </div>
-    <div style="text-align:center; font-size:13px; margin-bottom:8px;">
+    <div style="text-align:center; font-size:13px; margin-bottom:4px;">
       Total Uang COD: <b id="statAmount" style="color:var(--orange);">Rp 0</b>
     </div>
+    <div class="queue-bar" id="queueStatus">Antrean G-Sheet: kosong</div>
     <div class="row" style="margin-bottom:8px;">
       <button class="success" onclick="exportCSV()">Export CSV</button>
       <button class="secondary" id="btnSendSheet" onclick="sendAllToSheet()">Kirim Ulang</button>
@@ -188,7 +192,6 @@
     <div class="history-list" id="historyList"></div>
   </div>
 
-  <!-- Library html5-qrcode ringan dari CDN -->
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
   <script>
     // ====== KONFIGURASI ======
@@ -196,6 +199,7 @@
     const GID_DATA = "214019653";
     const CSV_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?format=csv&gid=${GID_DATA}`;
     const GAS_WEBHOOK_URL = "https://script.google.com/macros/s/AKfycbym_qsIXstR-RvG3MOHbT7_EiO6ccR9lYsPdO9p2PPeybojgK_xyNYXHhqfbdBPGNklWg/exec";
+    const BATCH_INTERVAL_MS = 5000; // Kirim otomatis tiap 5 detik
 
     const DRIVERS = [
       "ABD MAJID","ABD MUTHALIB","ABDUL HALIM","ABDURRAHMAN","AMIRIL MUKMININ",
@@ -210,6 +214,8 @@
     // ====== STATE ======
     let dbMap = new Map();
     let scanHistory = JSON.parse(localStorage.getItem("cod_history") || "[]");
+    let sendQueue = JSON.parse(localStorage.getItem("cod_queue") || "[]");
+    let isFlushing = false;
     let html5QrCode = null;
     let isScanning = false;
     let flashOn = false;
@@ -232,7 +238,9 @@
     });
 
     renderHistory();
+    updateQueueUI();
     loadCachedOrFetch();
+    setInterval(flushQueue, BATCH_INTERVAL_MS);
 
     // ====== AUDIO BEEP ======
     function beep(freq = 880, duration = 120) {
@@ -347,12 +355,10 @@
             { facingMode: "environment" },
             {
               fps: 12,
-              qrbox: (viewfinderWidth, viewfinderHeight) => {
-                return {
-                  width: Math.floor(viewfinderWidth * 0.98),
-                  height: Math.floor(viewfinderHeight * 0.98)
-                };
-              }
+              qrbox: (viewfinderWidth, viewfinderHeight) => ({
+                width: Math.floor(viewfinderWidth * 0.98),
+                height: Math.floor(viewfinderHeight * 0.98)
+              })
             },
             onScanSuccess
           );
@@ -396,34 +402,63 @@
       inp.value = "";
     }
 
-    // ====== PROSES, TAMPILKAN & AUTO-KIRIM KE G-SHEET ======
-    function formatRp(num) {
-      return "Rp " + Number(num || 0).toLocaleString("id-ID");
+    // ====== ANTREAN BATCH 5 DETIK KE G-SHEET ======
+    function updateQueueUI(msg) {
+      const el = document.getElementById("queueStatus");
+      if (msg) {
+        el.textContent = msg;
+        return;
+      }
+      if (sendQueue.length === 0) {
+        el.style.color = "var(--muted)";
+        el.textContent = "Antrean G-Sheet: kosong";
+      } else {
+        el.style.color = "#facc15";
+        el.textContent = `Antrean: ${sendQueue.length} resi (kirim otomatis tiap 5 dtk)`;
+      }
     }
 
-    async function autoSendRow(driver, rowItem) {
-      const statusBadge = document.getElementById("autoSyncStatus");
-      if (statusBadge) {
-        statusBadge.style.color = "#facc15";
-        statusBadge.textContent = "Menyimpan ke G-Sheet...";
-      }
+    async function flushQueue() {
+      if (isFlushing || sendQueue.length === 0) return;
+      isFlushing = true;
+
+      // Kelompokkan berdasarkan driver agar rapi masuk ke tab masing-masing
+      const driver = sendQueue[0].driver;
+      const batch = sendQueue.filter(x => x.driver === driver);
+      updateQueueUI(`Mengirim ${batch.length} resi ke ${driver}...`);
+
       try {
         const res = await fetch(GAS_WEBHOOK_URL, {
           method: "POST",
           headers: { "Content-Type": "text/plain;charset=utf-8" },
-          body: JSON.stringify({ driver, rows: [rowItem] })
+          body: JSON.stringify({ driver, rows: batch })
         });
-        if (!res.ok) throw new Error("HTTP " + res.status);
+        const txt = await res.text();
+        if (!res.ok || txt.startsWith("BUSY") || txt.startsWith("ERROR")) {
+          throw new Error(txt || ("HTTP " + res.status));
+        }
+        // Hapus item yang sudah terkirim dari antrean
+        const sentKeys = new Set(batch.map(x => `${x.driver}|${x.resi}`));
+        sendQueue = sendQueue.filter(x => !sentKeys.has(`${x.driver}|${x.resi}`));
+        localStorage.setItem("cod_queue", JSON.stringify(sendQueue));
+
+        const statusBadge = document.getElementById("autoSyncStatus");
         if (statusBadge) {
           statusBadge.style.color = "#4ade80";
           statusBadge.textContent = "Tersimpan ke G-Sheet ✓";
         }
+        updateQueueUI(sendQueue.length ? null : `Tersimpan ${batch.length} resi ✓`);
       } catch (e) {
-        if (statusBadge) {
-          statusBadge.style.color = "#f87171";
-          statusBadge.textContent = "Gagal simpan otomatis (" + e.message + ")";
-        }
+        document.getElementById("queueStatus").style.color = "#f87171";
+        updateQueueUI(`Gagal kirim (${e.message}), coba lagi 5 dtk...`);
+      } finally {
+        isFlushing = false;
       }
+    }
+
+    // ====== PROSES & TAMPILKAN HASIL ======
+    function formatRp(num) {
+      return "Rp " + Number(num || 0).toLocaleString("id-ID");
     }
 
     function processResi(raw) {
@@ -456,8 +491,8 @@
         </div>
         <div class="cod-amount">${formatRp(data.cod)}</div>
         <div style="font-family:monospace; font-size:14px; color:#ddd;">${data.orderId}</div>
-        <div id="autoSyncStatus" class="sync-badge" style="color:${isDup ? '#facc15' : '#aaa'};">
-          ${isDup ? 'Sudah pernah discan (tidak dikirim ulang)' : 'Menunggu kirim ke G-Sheet...'}
+        <div id="autoSyncStatus" class="sync-badge" style="color:${isDup ? '#facc15' : '#facc15'};">
+          ${isDup ? 'Sudah pernah discan (tidak dikirim ulang)' : 'Masuk antrean kirim (maks 5 detik)...'}
         </div>
         <div class="detail-grid">
           <div><span>TIPE ORDER</span><b>${data.orderAccount}</b></div>
@@ -467,7 +502,6 @@
         </div>
       `;
 
-      // Simpan ke riwayat lokal & langsung kirim otomatis ke G-Sheet
       if (!isDup) {
         const waktu = new Date().toLocaleString("id-ID");
         const newItem = {
@@ -479,9 +513,11 @@
           cod: data.cod
         };
         scanHistory.unshift(newItem);
+        sendQueue.push(newItem);
         localStorage.setItem("cod_history", JSON.stringify(scanHistory));
+        localStorage.setItem("cod_queue", JSON.stringify(sendQueue));
         renderHistory();
-        autoSendRow(driver, newItem);
+        updateQueueUI();
       }
     }
 
@@ -564,8 +600,11 @@
       const driver = driverSelect.value;
       if (!confirm(`Hapus semua riwayat scan untuk ${driver}?`)) return;
       scanHistory = scanHistory.filter(x => x.driver !== driver);
+      sendQueue = sendQueue.filter(x => x.driver !== driver);
       localStorage.setItem("cod_history", JSON.stringify(scanHistory));
+      localStorage.setItem("cod_queue", JSON.stringify(sendQueue));
       renderHistory();
+      updateQueueUI();
     }
   </script>
 </body>
