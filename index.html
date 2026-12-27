@@ -54,6 +54,7 @@
       outline: none;
     }
     select:focus, input[type="text"]:focus { border-color: var(--orange); }
+    select.need-driver { border-color: var(--orange); }
     .row { display: flex; gap: 8px; margin-top: 8px; }
     button {
       background: var(--orange);
@@ -151,10 +152,12 @@
     <button class="secondary" style="flex:0; padding:6px 10px; font-size:12px;" onclick="syncDatabase()">Sync Data</button>
   </div>
 
-  <!-- Pilih Driver -->
+  <!-- Pilih Driver (Wajib) -->
   <div class="card">
-    <label for="driverSelect">Pilih Kurir / Driver</label>
-    <select id="driverSelect"></select>
+    <label for="driverSelect">Pilih Kurir / Driver <span style="color:var(--orange);">*wajib</span></label>
+    <select id="driverSelect" class="need-driver">
+      <option value="">-- Pilih Nama Kurir --</option>
+    </select>
   </div>
 
   <!-- Scanner Kamera -->
@@ -221,6 +224,7 @@
     let flashOn = false;
     let lastScanText = "";
     let lastScanTime = 0;
+    let audioCtx = null;
 
     // ====== INIT ======
     const driverSelect = document.getElementById("driverSelect");
@@ -230,11 +234,26 @@
       opt.textContent = d;
       driverSelect.appendChild(opt);
     });
-    const savedDriver = localStorage.getItem("cod_driver");
-    if (savedDriver) driverSelect.value = savedDriver;
+
     driverSelect.addEventListener("change", () => {
-      localStorage.setItem("cod_driver", driverSelect.value);
+      if (driverSelect.value) {
+        driverSelect.classList.remove("need-driver");
+      } else {
+        driverSelect.classList.add("need-driver");
+      }
       renderHistory();
+    });
+
+    // ====== NOTIFIKASI PENGAMAN SEBELUM KELUAR APLIKASI ======
+    window.addEventListener("beforeunload", function (e) {
+      if (sendQueue.length > 0 || isScanning) {
+        const msg = sendQueue.length > 0
+          ? `Masih ada ${sendQueue.length} resi di antrean belum terkirim ke G-Sheet. Yakin ingin keluar?`
+          : "Kamera scanner masih aktif. Yakin ingin keluar?";
+        e.preventDefault();
+        e.returnValue = msg;
+        return msg;
+      }
     });
 
     renderHistory();
@@ -242,19 +261,56 @@
     loadCachedOrFetch();
     setInterval(flushQueue, BATCH_INTERVAL_MS);
 
-    // ====== AUDIO BEEP ======
-    function beep(freq = 880, duration = 120) {
+    // ====== VALIDASI WAJIB PILIH KURIR ======
+    function ensureDriverSelected() {
+      if (!driverSelect.value) {
+        playLoudBeep("error");
+        alert("Wajib memilih nama kurir terlebih dahulu sebelum scan!");
+        driverSelect.focus();
+        return false;
+      }
+      return true;
+    }
+
+    // ====== SUARA SUPER KENCANG (WEB AUDIO API - SQUARE WAVE) ======
+    function getAudioContext() {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume();
+      }
+      return audioCtx;
+    }
+
+    function playTone(freq, startOffset, duration) {
       try {
-        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const ctx = getAudioContext();
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
-        osc.type = "sine";
-        osc.frequency.value = freq;
+        osc.type = "square"; // Gelombang square paling nyaring di speaker HP
+        osc.frequency.setValueAtTime(freq, ctx.currentTime + startOffset);
+        gain.gain.setValueAtTime(1.0, ctx.currentTime + startOffset); // Volume maksimal
         osc.connect(gain);
         gain.connect(ctx.destination);
-        osc.start();
-        setTimeout(() => { osc.stop(); ctx.close(); }, duration);
+        osc.start(ctx.currentTime + startOffset);
+        osc.stop(ctx.currentTime + startOffset + duration);
       } catch (e) {}
+    }
+
+    function playLoudBeep(type) {
+      if (type === "cod") {
+        // 2x nada tinggi tajam untuk COD
+        playTone(1400, 0, 0.16);
+        playTone(1800, 0.18, 0.20);
+      } else if (type === "noncod") {
+        // 1x nada sedang jelas untuk NON-COD
+        playTone(950, 0, 0.22);
+      } else {
+        // 2x nada rendah panjang untuk ERROR / TIDAK DITEMUKAN
+        playTone(260, 0, 0.25);
+        playTone(200, 0.28, 0.30);
+      }
     }
 
     // ====== CSV PARSER RINGAN ======
@@ -349,6 +405,8 @@
     async function toggleCamera() {
       const btn = document.getElementById("btnCam");
       if (!isScanning) {
+        if (!ensureDriverSelected()) return;
+        getAudioContext(); // Buka izin audio dari klik tombol pertama
         if (!html5QrCode) html5QrCode = new Html5Qrcode("reader");
         try {
           await html5QrCode.start(
@@ -388,6 +446,7 @@
     }
 
     function onScanSuccess(decodedText) {
+      if (!ensureDriverSelected()) return;
       const now = Date.now();
       if (decodedText === lastScanText && now - lastScanTime < 2500) return;
       lastScanText = decodedText;
@@ -396,8 +455,10 @@
     }
 
     function checkManual() {
+      if (!ensureDriverSelected()) return;
       const inp = document.getElementById("manualInput");
       if (!inp.value.trim()) return;
+      getAudioContext();
       processResi(inp.value.trim());
       inp.value = "";
     }
@@ -422,7 +483,6 @@
       if (isFlushing || sendQueue.length === 0) return;
       isFlushing = true;
 
-      // Kelompokkan berdasarkan driver agar rapi masuk ke tab masing-masing
       const driver = sendQueue[0].driver;
       const batch = sendQueue.filter(x => x.driver === driver);
       updateQueueUI(`Mengirim ${batch.length} resi ke ${driver}...`);
@@ -437,7 +497,6 @@
         if (!res.ok || txt.startsWith("BUSY") || txt.startsWith("ERROR")) {
           throw new Error(txt || ("HTTP " + res.status));
         }
-        // Hapus item yang sudah terkirim dari antrean
         const sentKeys = new Set(batch.map(x => `${x.driver}|${x.resi}`));
         sendQueue = sendQueue.filter(x => !sentKeys.has(`${x.driver}|${x.resi}`));
         localStorage.setItem("cod_queue", JSON.stringify(sendQueue));
@@ -468,8 +527,8 @@
 
       const data = dbMap.get(key);
       if (!data) {
-        beep(280, 300);
-        if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
+        playLoudBeep("error");
+        if (navigator.vibrate) navigator.vibrate([180, 70, 180]);
         box.className = "result-box result-error";
         box.innerHTML = `<div class="badge" style="background:var(--red);">TIDAK DITEMUKAN</div>
           <div style="font-family:monospace; font-size:15px;">${key}</div>`;
@@ -477,8 +536,8 @@
       }
 
       const isCOD = data.pay.includes("COD") && !data.pay.includes("NON");
-      beep(isCOD ? 1050 : 750, 140);
-      if (navigator.vibrate) navigator.vibrate(100);
+      playLoudBeep(isCOD ? "cod" : "noncod");
+      if (navigator.vibrate) navigator.vibrate(120);
 
       const driver = driverSelect.value;
       const isDup = scanHistory.some(x => x.resi === data.orderId && x.driver === driver);
@@ -491,7 +550,7 @@
         </div>
         <div class="cod-amount">${formatRp(data.cod)}</div>
         <div style="font-family:monospace; font-size:14px; color:#ddd;">${data.orderId}</div>
-        <div id="autoSyncStatus" class="sync-badge" style="color:${isDup ? '#facc15' : '#facc15'};">
+        <div id="autoSyncStatus" class="sync-badge" style="color:#facc15;">
           ${isDup ? 'Sudah pernah discan (tidak dikirim ulang)' : 'Masuk antrean kirim (maks 5 detik)...'}
         </div>
         <div class="detail-grid">
@@ -524,7 +583,7 @@
     // ====== RIWAYAT & REKAP ======
     function renderHistory() {
       const driver = driverSelect.value;
-      const filtered = scanHistory.filter(x => x.driver === driver);
+      const filtered = driver ? scanHistory.filter(x => x.driver === driver) : [];
       let codCount = 0, nonCodCount = 0, totalRp = 0;
 
       const listEl = document.getElementById("historyList");
@@ -556,6 +615,7 @@
     }
 
     function exportCSV() {
+      if (!ensureDriverSelected()) return;
       const driver = driverSelect.value;
       const filtered = scanHistory.filter(x => x.driver === driver);
       if (!filtered.length) return alert("Belum ada data scan untuk driver ini.");
@@ -571,6 +631,7 @@
     }
 
     async function sendAllToSheet() {
+      if (!ensureDriverSelected()) return;
       const driver = driverSelect.value;
       const filtered = scanHistory.filter(x => x.driver === driver);
       if (!filtered.length) return alert("Tidak ada data untuk dikirim.");
@@ -597,6 +658,7 @@
     }
 
     function clearHistory() {
+      if (!ensureDriverSelected()) return;
       const driver = driverSelect.value;
       if (!confirm(`Hapus semua riwayat scan untuk ${driver}?`)) return;
       scanHistory = scanHistory.filter(x => x.driver !== driver);
