@@ -102,6 +102,7 @@
     .badge-noncod { background: var(--green); color: #fff; }
     .badge-hv { background: var(--red); color: #fff; margin-left: 4px; }
     .cod-amount { font-size: 32px; font-weight: 800; margin: 4px 0; letter-spacing: 0.5px; }
+    .sync-badge { font-size: 11px; margin-top: 6px; font-weight: 600; }
     .detail-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -181,7 +182,7 @@
     </div>
     <div class="row" style="margin-bottom:8px;">
       <button class="success" onclick="exportCSV()">Export CSV</button>
-      <button class="secondary" id="btnSendSheet" onclick="sendToSheet()">Kirim ke Sheet</button>
+      <button class="secondary" id="btnSendSheet" onclick="sendAllToSheet()">Kirim Ulang</button>
       <button class="danger" style="flex:0.4;" onclick="clearHistory()">Hapus</button>
     </div>
     <div class="history-list" id="historyList"></div>
@@ -207,7 +208,7 @@
     ];
 
     // ====== STATE ======
-    let dbMap = new Map(); // Key: resi uppercase -> data object (O(1) lookup)
+    let dbMap = new Map();
     let scanHistory = JSON.parse(localStorage.getItem("cod_history") || "[]");
     let html5QrCode = null;
     let isScanning = false;
@@ -233,7 +234,7 @@
     renderHistory();
     loadCachedOrFetch();
 
-    // ====== AUDIO BEEP (Ringan, tanpa file mp3) ======
+    // ====== AUDIO BEEP ======
     function beep(freq = 880, duration = 120) {
       try {
         const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -277,7 +278,7 @@
       const iSN = idx("Shopee Order SN");
       const iPay = idx("Payment Method");
       const iCod = idx("COD Amount");
-      const iStatus = idx("Status");
+      const iOrderAcc = idx("Order Account");
       const iDist = idx("District Name");
       const iZone = idx("Zone");
       const iCoCheck = idx("CoCheck/COD ROS");
@@ -294,7 +295,7 @@
           orderId,
           pay: (cols[iPay] || "NON-COD").trim().toUpperCase(),
           cod: Number((cols[iCod] || "0").toString().replace(/[^\d]/g, "")) || 0,
-          status: (cols[iStatus] || "-").trim(),
+          orderAccount: (cols[iOrderAcc] || "-").trim(),
           district: (cols[iDist] || "-").trim(),
           zone: (cols[iZone] || "-").trim(),
           cocheck: (cols[iCoCheck] || "-").trim(),
@@ -336,7 +337,7 @@
       }
     }
 
-    // ====== SCANNER KAMERA ======
+    // ====== SCANNER KAMERA (AREA 98% & 12 FPS) ======
     async function toggleCamera() {
       const btn = document.getElementById("btnCam");
       if (!isScanning) {
@@ -344,7 +345,15 @@
         try {
           await html5QrCode.start(
             { facingMode: "environment" },
-            { fps: 10, qrbox: { width: 250, height: 150 } },
+            {
+              fps: 12,
+              qrbox: (viewfinderWidth, viewfinderHeight) => {
+                return {
+                  width: Math.floor(viewfinderWidth * 0.98),
+                  height: Math.floor(viewfinderHeight * 0.98)
+                };
+              }
+            },
             onScanSuccess
           );
           isScanning = true;
@@ -387,9 +396,34 @@
       inp.value = "";
     }
 
-    // ====== PROSES & TAMPILKAN HASIL ======
+    // ====== PROSES, TAMPILKAN & AUTO-KIRIM KE G-SHEET ======
     function formatRp(num) {
       return "Rp " + Number(num || 0).toLocaleString("id-ID");
+    }
+
+    async function autoSendRow(driver, rowItem) {
+      const statusBadge = document.getElementById("autoSyncStatus");
+      if (statusBadge) {
+        statusBadge.style.color = "#facc15";
+        statusBadge.textContent = "Menyimpan ke G-Sheet...";
+      }
+      try {
+        const res = await fetch(GAS_WEBHOOK_URL, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({ driver, rows: [rowItem] })
+        });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        if (statusBadge) {
+          statusBadge.style.color = "#4ade80";
+          statusBadge.textContent = "Tersimpan ke G-Sheet ✓";
+        }
+      } catch (e) {
+        if (statusBadge) {
+          statusBadge.style.color = "#f87171";
+          statusBadge.textContent = "Gagal simpan otomatis (" + e.message + ")";
+        }
+      }
     }
 
     function processResi(raw) {
@@ -411,6 +445,9 @@
       beep(isCOD ? 1050 : 750, 140);
       if (navigator.vibrate) navigator.vibrate(100);
 
+      const driver = driverSelect.value;
+      const isDup = scanHistory.some(x => x.resi === data.orderId && x.driver === driver);
+
       box.className = "result-box " + (isCOD ? "result-cod" : "result-noncod");
       box.innerHTML = `
         <div>
@@ -419,28 +456,32 @@
         </div>
         <div class="cod-amount">${formatRp(data.cod)}</div>
         <div style="font-family:monospace; font-size:14px; color:#ddd;">${data.orderId}</div>
+        <div id="autoSyncStatus" class="sync-badge" style="color:${isDup ? '#facc15' : '#aaa'};">
+          ${isDup ? 'Sudah pernah discan (tidak dikirim ulang)' : 'Menunggu kirim ke G-Sheet...'}
+        </div>
         <div class="detail-grid">
+          <div><span>TIPE ORDER</span><b>${data.orderAccount}</b></div>
           <div><span>ZONE</span><b>${data.zone}</b></div>
           <div><span>DISTRICT</span><b>${data.district}</b></div>
-          <div><span>STATUS</span><b>${data.status}</b></div>
           <div><span>CoCheck / ROS</span><b>${data.cocheck}</b></div>
         </div>
       `;
 
-      // Simpan ke riwayat jika belum ada untuk driver ini
-      const driver = driverSelect.value;
-      const isDup = scanHistory.some(x => x.resi === data.orderId && x.driver === driver);
+      // Simpan ke riwayat lokal & langsung kirim otomatis ke G-Sheet
       if (!isDup) {
         const waktu = new Date().toLocaleString("id-ID");
-        scanHistory.unshift({
+        const newItem = {
           driver,
           resi: data.orderId,
           waktu,
-          tipe: isCOD ? "COD" : "NON-COD",
+          tipe: data.orderAccount,
+          pay: isCOD ? "COD" : "NON-COD",
           cod: data.cod
-        });
+        };
+        scanHistory.unshift(newItem);
         localStorage.setItem("cod_history", JSON.stringify(scanHistory));
         renderHistory();
+        autoSendRow(driver, newItem);
       }
     }
 
@@ -453,7 +494,8 @@
       const listEl = document.getElementById("historyList");
       listEl.innerHTML = "";
       filtered.forEach((item, idx) => {
-        if (item.tipe === "COD") { codCount++; totalRp += item.cod; }
+        const payLabel = item.pay || (item.cod > 0 ? "COD" : "NON-COD");
+        if (payLabel === "COD") { codCount++; totalRp += item.cod; }
         else nonCodCount++;
 
         const div = document.createElement("div");
@@ -461,10 +503,10 @@
         div.innerHTML = `
           <div>
             <div class="resi">${filtered.length - idx}. ${item.resi}</div>
-            <div class="meta">${item.waktu}</div>
+            <div class="meta">${item.tipe} • ${item.waktu}</div>
           </div>
           <div style="text-align:right;">
-            <b style="color:${item.tipe === 'COD' ? 'var(--orange)' : 'var(--green)'};">${item.tipe}</b>
+            <b style="color:${payLabel === 'COD' ? 'var(--orange)' : 'var(--green)'};">${payLabel}</b>
             <div class="meta">${formatRp(item.cod)}</div>
           </div>
         `;
@@ -483,7 +525,7 @@
       if (!filtered.length) return alert("Belum ada data scan untuk driver ini.");
       let csv = "Resi,Waktu Scan,Tipe Order,No,COD Amount\n";
       filtered.slice().reverse().forEach((item, i) => {
-        csv += `${item.resi},"${item.waktu}",${item.tipe},${i + 1},${item.cod}\n`;
+        csv += `${item.resi},"${item.waktu}","${item.tipe}",${i + 1},${item.cod}\n`;
       });
       const blob = new Blob([csv], { type: "text/csv" });
       const a = document.createElement("a");
@@ -492,10 +534,7 @@
       a.click();
     }
 
-    async function sendToSheet() {
-      if (!GAS_WEBHOOK_URL) {
-        return alert("Isi dulu GAS_WEBHOOK_URL di dalam index.html.");
-      }
+    async function sendAllToSheet() {
       const driver = driverSelect.value;
       const filtered = scanHistory.filter(x => x.driver === driver);
       if (!filtered.length) return alert("Tidak ada data untuk dikirim.");
