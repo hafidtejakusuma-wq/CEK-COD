@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>CEK COD — Sangkapura Hub</title>
+  <style>
+    :root {
+      --bg: #0f0f0f;
+      --card: #1c1c1c;
+      --border: #2e2e2e;
+      --orange: #ee4d2d;
+      --orange-hover: #ff6633;
+      --green: #16a34a;
+      --red: #dc2626;
+      --text: #ffffff;
+      --muted: #a3a3a3;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 12px;
+      max-width: 480px;
+      margin: 0 auto;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+    }
+    .header h1 { font-size: 18px; color: var(--orange); letter-spacing: 0.5px; }
+    .status-db { font-size: 11px; color: var(--muted); }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      margin-bottom: 10px;
+    }
+    label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 4px; }
+    select, input[type="text"] {
+      width: 100%;
+      background: #121212;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      font-size: 15px;
+      outline: none;
+    }
+    select:focus, input[type="text"]:focus { border-color: var(--orange); }
+    .row { display: flex; gap: 8px; margin-top: 8px; }
+    button {
+      background: var(--orange);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      flex: 1;
+    }
+    button:active { background: var(--orange-hover); }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    button.secondary { background: #2a2a2a; border: 1px solid var(--border); }
+    button.danger { background: var(--red); }
+    button.success { background: var(--green); }
+    #reader {
+      width: 100%;
+      border-radius: 8px;
+      overflow: hidden;
+      background: #000;
+      margin-bottom: 8px;
+    }
+    /* Result Card */
+    .result-box {
+      text-align: center;
+      padding: 14px;
+      border-radius: 10px;
+      border: 2px solid var(--border);
+      display: none;
+      margin-bottom: 10px;
+    }
+    .result-cod { border-color: var(--orange); background: #24130f; }
+    .result-noncod { border-color: var(--green); background: #0f2116; }
+    .result-error { border-color: var(--red); background: #241010; }
+    .badge {
+      display: inline-block;
+      padding: 4px 12px;
+      border-radius: 20px;
+      font-size: 13px;
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+    .badge-cod { background: var(--orange); color: #fff; }
+    .badge-noncod { background: var(--green); color: #fff; }
+    .badge-hv { background: var(--red); color: #fff; margin-left: 4px; }
+    .cod-amount { font-size: 32px; font-weight: 800; margin: 4px 0; letter-spacing: 0.5px; }
+    .detail-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      text-align: left;
+      font-size: 12px;
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(255,255,255,0.1);
+    }
+    .detail-grid span { color: var(--muted); display: block; font-size: 10px; }
+    /* Stats */
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      text-align: center;
+      margin-bottom: 8px;
+    }
+    .stat-item { background: #141414; padding: 8px; border-radius: 8px; border: 1px solid var(--border); }
+    .stat-item b { font-size: 16px; display: block; color: var(--orange); }
+    .stat-item small { font-size: 10px; color: var(--muted); }
+    /* History */
+    .history-list { max-height: 220px; overflow-y: auto; font-size: 12px; }
+    .history-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 7px 4px;
+      border-bottom: 1px solid var(--border);
+    }
+    .history-item .resi { font-weight: 600; font-family: monospace; font-size: 13px; }
+    .history-item .meta { font-size: 10px; color: var(--muted); }
+  </style>
+</head>
+<body>
+
+  <div class="header">
+    <div>
+      <h1>SCAN CEK COD</h1>
+      <div class="status-db" id="dbStatus">Memuat database...</div>
+    </div>
+    <button class="secondary" style="flex:0; padding:6px 10px; font-size:12px;" onclick="syncDatabase()">Sync Data</button>
+  </div>
+
+  <!-- Pilih Driver -->
+  <div class="card">
+    <label for="driverSelect">Pilih Kurir / Driver</label>
+    <select id="driverSelect"></select>
+  </div>
+
+  <!-- Scanner Kamera -->
+  <div class="card">
+    <div id="reader"></div>
+    <div class="row">
+      <button id="btnCam" onclick="toggleCamera()">Mulai Kamera</button>
+      <button class="secondary" id="btnFlash" onclick="toggleFlash()" style="flex:0.4;">Flash</button>
+    </div>
+    <div class="row">
+      <input type="text" id="manualInput" placeholder="Ketik / tempel resi (SPXID...)" onkeypress="if(event.key==='Enter') checkManual()" />
+      <button style="flex:0.35;" onclick="checkManual()">CEK</button>
+    </div>
+  </div>
+
+  <!-- Hasil Scan -->
+  <div id="resultBox" class="result-box"></div>
+
+  <!-- Ringkasan & Riwayat -->
+  <div class="card">
+    <div class="stats">
+      <div class="stat-item"><b id="statTotal">0</b><small>Total Scan</small></div>
+      <div class="stat-item"><b id="statCod">0</b><small>COD</small></div>
+      <div class="stat-item"><b id="statNonCod">0</b><small>NON-COD</small></div>
+    </div>
+    <div style="text-align:center; font-size:13px; margin-bottom:8px;">
+      Total Uang COD: <b id="statAmount" style="color:var(--orange);">Rp 0</b>
+    </div>
+    <div class="row" style="margin-bottom:8px;">
+      <button class="success" onclick="exportCSV()">Export CSV</button>
+      <button class="secondary" id="btnSendSheet" onclick="sendToSheet()">Kirim ke Sheet</button>
+      <button class="danger" style="flex:0.4;" onclick="clearHistory()">Hapus</button>
+    </div>
+    <div class="history-list" id="historyList"></div>
+  </div>
+
+  <!-- Library html5-qrcode ringan dari CDN -->
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <script>
+    // ====== KONFIGURASI ======
+    const SHEET_ID = "1lrIFKTb6s-znXWgAotY9Yzs4LGsUe1GcGaj8tf5P_oM";
+    const GID_DATA = "214019653";
+    const CSV_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?format=csv&gid=${GID_DATA}`;
+    const GAS_WEBHOOK_URL = "https://script.google.com/macros/s/AKfycbym_qsIXstR-RvG3MOHbT7_EiO6ccR9lYsPdO9p2PPeybojgK_xyNYXHhqfbdBPGNklWg/exec";
+
+    const DRIVERS = [
+      "ABD MAJID","ABD MUTHALIB","ABDUL HALIM","ABDURRAHMAN","AMIRIL MUKMININ",
+      "ARMAN SUSIANTO","DWI AGUSTIONO","EDY MUCHLAS","HAMDANI","INDRA AMTA ZIANSYAH",
+      "IRVAN FAUZY","KHAIRUDDIN","MASRUDI","MATTASLIM","MIFTAHUL GHANI",
+      "MOH ISMAIL ZAKARIYA","MOH SAHRIL","MOH. MAULANA TAQWIM","MOH. TRIOWAN KURNIA",
+      "MOHAMMAD HARIS","MUHAMMAD AINUS SYAMSI","MUHAMMAD NURULLAH AJI SAPUTRA",
+      "MUHAMMAD RIDWAN","NURUL ANWAR","QOMARULLAH","SAHRUL ANAM","SANDI AGUSTINO",
+      "SANI","SUMARI","WASIS BUDIONO","ZAINUL FATAH","ZAKARIYA"
+    ];
+
+    // ====== STATE ======
+    let dbMap = new Map(); // Key: resi uppercase -> data object (O(1) lookup)
+    let scanHistory = JSON.parse(localStorage.getItem("cod_history") || "[]");
+    let html5QrCode = null;
+    let isScanning = false;
+    let flashOn = false;
+    let lastScanText = "";
+    let lastScanTime = 0;
+
+    // ====== INIT ======
+    const driverSelect = document.getElementById("driverSelect");
+    DRIVERS.forEach(d => {
+      const opt = document.createElement("option");
+      opt.value = d;
+      opt.textContent = d;
+      driverSelect.appendChild(opt);
+    });
+    const savedDriver = localStorage.getItem("cod_driver");
+    if (savedDriver) driverSelect.value = savedDriver;
+    driverSelect.addEventListener("change", () => {
+      localStorage.setItem("cod_driver", driverSelect.value);
+      renderHistory();
+    });
+
+    renderHistory();
+    loadCachedOrFetch();
+
+    // ====== AUDIO BEEP (Ringan, tanpa file mp3) ======
+    function beep(freq = 880, duration = 120) {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = freq;
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        setTimeout(() => { osc.stop(); ctx.close(); }, duration);
+      } catch (e) {}
+    }
+
+    // ====== CSV PARSER RINGAN ======
+    function parseCSV(text) {
+      const rows = [];
+      let row = [], val = "", inQuotes = false;
+      for (let i = 0; i < text.length; i++) {
+        const c = text[i], next = text[i + 1];
+        if (c === '"' && inQuotes && next === '"') { val += '"'; i++; }
+        else if (c === '"') { inQuotes = !inQuotes; }
+        else if (c === ',' && !inQuotes) { row.push(val); val = ""; }
+        else if ((c === '\n' || c === '\r') && !inQuotes) {
+          if (val || row.length) { row.push(val); rows.push(row); row = []; val = ""; }
+          if (c === '\r' && next === '\n') i++;
+        } else { val += c; }
+      }
+      if (val || row.length) { row.push(val); rows.push(row); }
+      return rows;
+    }
+
+    function buildIndex(csvText) {
+      const rows = parseCSV(csvText);
+      if (rows.length < 2) return 0;
+      const header = rows[0].map(h => h.trim().toLowerCase());
+      const idx = name => header.indexOf(name.toLowerCase());
+
+      const iOrder = idx("Order ID");
+      const iSLS = idx("SLS Tracking Number");
+      const iSN = idx("Shopee Order SN");
+      const iPay = idx("Payment Method");
+      const iCod = idx("COD Amount");
+      const iStatus = idx("Status");
+      const iDist = idx("District Name");
+      const iZone = idx("Zone");
+      const iCoCheck = idx("CoCheck/COD ROS");
+      const iHV = idx("High Value");
+
+      dbMap.clear();
+      let count = 0;
+      for (let r = 1; r < rows.length; r++) {
+        const cols = rows[r];
+        const orderId = (cols[iOrder] || "").trim().toUpperCase();
+        if (!orderId) continue;
+
+        const record = {
+          orderId,
+          pay: (cols[iPay] || "NON-COD").trim().toUpperCase(),
+          cod: Number((cols[iCod] || "0").toString().replace(/[^\d]/g, "")) || 0,
+          status: (cols[iStatus] || "-").trim(),
+          district: (cols[iDist] || "-").trim(),
+          zone: (cols[iZone] || "-").trim(),
+          cocheck: (cols[iCoCheck] || "-").trim(),
+          hv: (cols[iHV] || "N").trim().toUpperCase()
+        };
+
+        dbMap.set(orderId, record);
+        const sls = (cols[iSLS] || "").trim().toUpperCase();
+        const sn = (cols[iSN] || "").trim().toUpperCase();
+        if (sls) dbMap.set(sls, record);
+        if (sn) dbMap.set(sn, record);
+        count++;
+      }
+      return count;
+    }
+
+    function loadCachedOrFetch() {
+      const cached = localStorage.getItem("cod_csv_cache");
+      if (cached) {
+        const count = buildIndex(cached);
+        document.getElementById("dbStatus").textContent = `${count.toLocaleString("id-ID")} resi (Cache)`;
+      } else {
+        syncDatabase();
+      }
+    }
+
+    async function syncDatabase() {
+      const statusEl = document.getElementById("dbStatus");
+      statusEl.textContent = "Mengunduh database...";
+      try {
+        const res = await fetch(CSV_URL);
+        if (!res.ok) throw new Error("Gagal akses CSV (pastikan Sheet publik)");
+        const text = await res.text();
+        const count = buildIndex(text);
+        try { localStorage.setItem("cod_csv_cache", text); } catch (e) {}
+        statusEl.textContent = `${count.toLocaleString("id-ID")} resi siap`;
+      } catch (err) {
+        statusEl.textContent = "Gagal sync: " + err.message;
+      }
+    }
+
+    // ====== SCANNER KAMERA ======
+    async function toggleCamera() {
+      const btn = document.getElementById("btnCam");
+      if (!isScanning) {
+        if (!html5QrCode) html5QrCode = new Html5Qrcode("reader");
+        try {
+          await html5QrCode.start(
+            { facingMode: "environment" },
+            { fps: 10, qrbox: { width: 250, height: 150 } },
+            onScanSuccess
+          );
+          isScanning = true;
+          btn.textContent = "Stop Kamera";
+          btn.classList.add("danger");
+        } catch (err) {
+          alert("Kamera gagal dibuka: " + err);
+        }
+      } else {
+        await html5QrCode.stop();
+        isScanning = false;
+        flashOn = false;
+        btn.textContent = "Mulai Kamera";
+        btn.classList.remove("danger");
+      }
+    }
+
+    async function toggleFlash() {
+      if (!html5QrCode || !isScanning) return;
+      try {
+        flashOn = !flashOn;
+        await html5QrCode.applyVideoConstraints({ advanced: [{ torch: flashOn }] });
+      } catch (e) {
+        alert("Flash tidak didukung di perangkat ini.");
+      }
+    }
+
+    function onScanSuccess(decodedText) {
+      const now = Date.now();
+      if (decodedText === lastScanText && now - lastScanTime < 2500) return;
+      lastScanText = decodedText;
+      lastScanTime = now;
+      processResi(decodedText);
+    }
+
+    function checkManual() {
+      const inp = document.getElementById("manualInput");
+      if (!inp.value.trim()) return;
+      processResi(inp.value.trim());
+      inp.value = "";
+    }
+
+    // ====== PROSES & TAMPILKAN HASIL ======
+    function formatRp(num) {
+      return "Rp " + Number(num || 0).toLocaleString("id-ID");
+    }
+
+    function processResi(raw) {
+      const key = raw.trim().toUpperCase();
+      const box = document.getElementById("resultBox");
+      box.style.display = "block";
+
+      const data = dbMap.get(key);
+      if (!data) {
+        beep(280, 300);
+        if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
+        box.className = "result-box result-error";
+        box.innerHTML = `<div class="badge" style="background:var(--red);">TIDAK DITEMUKAN</div>
+          <div style="font-family:monospace; font-size:15px;">${key}</div>`;
+        return;
+      }
+
+      const isCOD = data.pay.includes("COD") && !data.pay.includes("NON");
+      beep(isCOD ? 1050 : 750, 140);
+      if (navigator.vibrate) navigator.vibrate(100);
+
+      box.className = "result-box " + (isCOD ? "result-cod" : "result-noncod");
+      box.innerHTML = `
+        <div>
+          <span class="badge ${isCOD ? "badge-cod" : "badge-noncod"}">${data.pay}</span>
+          ${data.hv === "Y" ? '<span class="badge badge-hv">HIGH VALUE</span>' : ""}
+        </div>
+        <div class="cod-amount">${formatRp(data.cod)}</div>
+        <div style="font-family:monospace; font-size:14px; color:#ddd;">${data.orderId}</div>
+        <div class="detail-grid">
+          <div><span>ZONE</span><b>${data.zone}</b></div>
+          <div><span>DISTRICT</span><b>${data.district}</b></div>
+          <div><span>STATUS</span><b>${data.status}</b></div>
+          <div><span>CoCheck / ROS</span><b>${data.cocheck}</b></div>
+        </div>
+      `;
+
+      // Simpan ke riwayat jika belum ada untuk driver ini
+      const driver = driverSelect.value;
+      const isDup = scanHistory.some(x => x.resi === data.orderId && x.driver === driver);
+      if (!isDup) {
+        const waktu = new Date().toLocaleString("id-ID");
+        scanHistory.unshift({
+          driver,
+          resi: data.orderId,
+          waktu,
+          tipe: isCOD ? "COD" : "NON-COD",
+          cod: data.cod
+        });
+        localStorage.setItem("cod_history", JSON.stringify(scanHistory));
+        renderHistory();
+      }
+    }
+
+    // ====== RIWAYAT & REKAP ======
+    function renderHistory() {
+      const driver = driverSelect.value;
+      const filtered = scanHistory.filter(x => x.driver === driver);
+      let codCount = 0, nonCodCount = 0, totalRp = 0;
+
+      const listEl = document.getElementById("historyList");
+      listEl.innerHTML = "";
+      filtered.forEach((item, idx) => {
+        if (item.tipe === "COD") { codCount++; totalRp += item.cod; }
+        else nonCodCount++;
+
+        const div = document.createElement("div");
+        div.className = "history-item";
+        div.innerHTML = `
+          <div>
+            <div class="resi">${filtered.length - idx}. ${item.resi}</div>
+            <div class="meta">${item.waktu}</div>
+          </div>
+          <div style="text-align:right;">
+            <b style="color:${item.tipe === 'COD' ? 'var(--orange)' : 'var(--green)'};">${item.tipe}</b>
+            <div class="meta">${formatRp(item.cod)}</div>
+          </div>
+        `;
+        listEl.appendChild(div);
+      });
+
+      document.getElementById("statTotal").textContent = filtered.length;
+      document.getElementById("statCod").textContent = codCount;
+      document.getElementById("statNonCod").textContent = nonCodCount;
+      document.getElementById("statAmount").textContent = formatRp(totalRp);
+    }
+
+    function exportCSV() {
+      const driver = driverSelect.value;
+      const filtered = scanHistory.filter(x => x.driver === driver);
+      if (!filtered.length) return alert("Belum ada data scan untuk driver ini.");
+      let csv = "Resi,Waktu Scan,Tipe Order,No,COD Amount\n";
+      filtered.slice().reverse().forEach((item, i) => {
+        csv += `${item.resi},"${item.waktu}",${item.tipe},${i + 1},${item.cod}\n`;
+      });
+      const blob = new Blob([csv], { type: "text/csv" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `COD_${driver.replace(/\s+/g, "_")}.csv`;
+      a.click();
+    }
+
+    async function sendToSheet() {
+      if (!GAS_WEBHOOK_URL) {
+        return alert("Isi dulu GAS_WEBHOOK_URL di dalam index.html.");
+      }
+      const driver = driverSelect.value;
+      const filtered = scanHistory.filter(x => x.driver === driver);
+      if (!filtered.length) return alert("Tidak ada data untuk dikirim.");
+
+      const btn = document.getElementById("btnSendSheet");
+      const oldText = btn.textContent;
+      btn.textContent = "Mengirim...";
+      btn.disabled = true;
+
+      try {
+        const res = await fetch(GAS_WEBHOOK_URL, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({ driver, rows: filtered })
+        });
+        const txt = await res.text();
+        alert("Berhasil dikirim: " + txt);
+      } catch (e) {
+        alert("Gagal kirim: " + e.message);
+      } finally {
+        btn.textContent = oldText;
+        btn.disabled = false;
+      }
+    }
+
+    function clearHistory() {
+      const driver = driverSelect.value;
+      if (!confirm(`Hapus semua riwayat scan untuk ${driver}?`)) return;
+      scanHistory = scanHistory.filter(x => x.driver !== driver);
+      localStorage.setItem("cod_history", JSON.stringify(scanHistory));
+      renderHistory();
+    }
+  </script>
+</body>
+</html>
