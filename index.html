@@ -272,7 +272,7 @@
       return true;
     }
 
-    // ====== SUARA SUPER KENCANG (WEB AUDIO API - SQUARE WAVE) ======
+    // ====== SUARA SUKSES DAN ERROR (SAMA DENGAN SPX SCANNER) ======
     function getAudioContext() {
       if (!audioCtx) {
         audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -283,34 +283,68 @@
       return audioCtx;
     }
 
-    function playTone(freq, startOffset, duration) {
+    function suaraSuksesKeras() {
       try {
         const ctx = getAudioContext();
-        const osc = ctx.createOscillator();
+        const now = ctx.currentTime;
+        const compressor = ctx.createDynamicsCompressor();
+        compressor.threshold.setValueAtTime(-10, now);
+        compressor.knee.setValueAtTime(0, now);
+        compressor.ratio.setValueAtTime(20, now);
+        compressor.attack.setValueAtTime(0, now);
+        compressor.release.setValueAtTime(.1, now);
+        compressor.connect(ctx.destination);
         const gain = ctx.createGain();
-        osc.type = "square"; // Gelombang square paling nyaring di speaker HP
-        osc.frequency.setValueAtTime(freq, ctx.currentTime + startOffset);
-        gain.gain.setValueAtTime(1.0, ctx.currentTime + startOffset); // Volume maksimal
-        osc.connect(gain);
+        gain.gain.setValueAtTime(1, now);
+        gain.connect(compressor);
+        const osc1 = ctx.createOscillator();
+        osc1.type = "sawtooth";
+        osc1.frequency.setValueAtTime(1500, now);
+        osc1.frequency.setValueAtTime(2400, now + .08);
+        osc1.connect(gain);
+        const osc2 = ctx.createOscillator();
+        osc2.type = "square";
+        osc2.frequency.setValueAtTime(3000, now);
+        osc2.frequency.setValueAtTime(3600, now + .08);
+        osc2.connect(gain);
+        osc1.onended = () => {
+          osc1.disconnect();
+          osc2.disconnect();
+          gain.disconnect();
+          compressor.disconnect();
+        };
+        osc1.start(now); osc2.start(now);
+        osc1.stop(now + .18); osc2.stop(now + .18);
+      } catch (e) {}
+    }
+
+    function suaraErrorKeras() {
+      try {
+        const ctx = getAudioContext();
+        const now = ctx.currentTime;
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(1, now);
         gain.connect(ctx.destination);
-        osc.start(ctx.currentTime + startOffset);
-        osc.stop(ctx.currentTime + startOffset + duration);
+        const osc = ctx.createOscillator();
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(280, now);
+        osc.frequency.setValueAtTime(220, now + .18);
+        gain.gain.setValueAtTime(1, now);
+        gain.gain.setValueAtTime(0, now + .14);
+        gain.gain.setValueAtTime(1, now + .18);
+        osc.connect(gain);
+        osc.onended = () => {
+          osc.disconnect();
+          gain.disconnect();
+        };
+        osc.start(now);
+        osc.stop(now + .36);
       } catch (e) {}
     }
 
     function playLoudBeep(type) {
-      if (type === "cod") {
-        // 2x nada tinggi tajam untuk COD
-        playTone(1400, 0, 0.16);
-        playTone(1800, 0.18, 0.20);
-      } else if (type === "noncod") {
-        // 1x nada sedang jelas untuk NON-COD
-        playTone(950, 0, 0.22);
-      } else {
-        // 2x nada rendah panjang untuk ERROR / TIDAK DITEMUKAN
-        playTone(260, 0, 0.25);
-        playTone(200, 0.28, 0.30);
-      }
+      if (type === "cod" || type === "noncod") suaraSuksesKeras();
+      else suaraErrorKeras();
     }
 
     // ====== CSV PARSER RINGAN ======
